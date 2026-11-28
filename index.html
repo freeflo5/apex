@@ -2155,5 +2155,234 @@ initPushups();
 initSquatties();
 
 </script>
+<style>
+.rest-timer-btn,.rest-div,.block-done-btn,#rest-overlay{display:none!important}
+.ex-btns{display:flex;gap:4px;flex-shrink:0}
+.ex-btns button{width:28px;height:28px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:.8rem;cursor:pointer}
+.hist-chip{font-family:'Space Mono',monospace;font-size:.62rem;color:var(--accent4);margin-top:3px;cursor:pointer}
+.hist-detail{font-family:'Space Mono',monospace;font-size:.62rem;color:var(--muted);background:var(--bg);border-radius:8px;padding:6px 8px;margin-top:4px;line-height:1.6}
+.collapsed-row{display:flex;align-items:center;justify-content:space-between;padding:.8rem 1rem;cursor:pointer}
+.fi{width:100%;padding:10px 12px;background:var(--bg);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:16px;margin-bottom:.6rem;font-family:'DM Sans',sans-serif}
+select.set-input{padding:6px 0;font-size:.72rem}
+</style>
+<script>
+let logs={},uidc=0,linkSrc=null,openHist=new Set(),mList=[],formTarget=null;
+const nuid=()=>'u'+(++uidc)+'_'+Date.now();
+// reps-only defaults + saved edits + custom exercises
+['Pull Ups','Chin Ups','Push Ups'].forEach(n=>EXERCISES.forEach(e=>{if(e.name===n)e.repsOnly=true}));
+OPENERS.pullups.repsOnly=true;
+try{const OV=JSON.parse(localStorage.getItem('apexOv')||'{}');EXERCISES.forEach(e=>{if(OV[e.name])Object.assign(e,OV[e.name])});
+JSON.parse(localStorage.getItem('apexCustom')||'[]').forEach(c=>EXERCISES.push(c));}catch(e){}
+
+function ensureUids(){currentWorkout.forEach(b=>b.forEach((e,i)=>{if(!e.uid)b[i]={...e,uid:nuid()}}))}
+const _gen=generateWorkout;
+generateWorkout=function(){_gen();logs={};linkSrc=null;
+  currentWorkout=currentWorkout.flat().map(e=>[{...e,uid:nuid()}]);renderWorkout();};
+
+function lg(ex){
+  if(!logs[ex.uid]){const lw=ex.repsOnly?'':(getLastUsedWeight(ex.name)||'');
+    logs[ex.uid]={collapsed:false,sets:[]};}
+  const L=logs[ex.uid],n=ex.sets||3;
+  while(L.sets.length<n)L.sets.push({r:'',w:ex.repsOnly?'':(getLastUsedWeight(ex.name)||''),rpe:'',done:false});
+  return L;}
+function exHist(name){const out=[];getHistory().forEach(w=>w.exercises.forEach(e=>{if(e.name===name){const s=(e.sets||[]).filter(x=>x.reps||x.weight);if(s.length)out.push({d:w.date,s});}}));return out;}
+const fmtSets=s=>s.map(x=>(x.reps||'—')+(x.weight?'×'+x.weight:'')).join(', ');
+function bestOf(h){let b=null;h.forEach(x=>x.s.forEach(t=>{const w=+t.weight||0,r=+t.reps||0;if(!b||w>b.w||(w===b.w&&r>b.r))b={w,r};}));return b;}
+function findEx(u){for(const b of currentWorkout)for(const e of b)if(e.uid===u)return e;}
+
+function cardHtml(ex,bi,ei,bl){
+  const L=lg(ex),u=ex.uid,mc='muscle-'+ex.muscle.toLowerCase(),n=ex.sets||3,ro=ex.repsOnly;
+  if(L.collapsed)return `<div class="collapsed-row" onclick="toggleCollapse('${u}')"><div><span class="muscle-pill ${mc}">${ex.muscle}</span> <b style="font-size:.88rem;margin-left:6px">${ex.name}</b></div><span style="color:var(--accent3);font-size:.78rem;font-weight:600">✓ Completed ▾</span></div>`;
+  const h=exHist(ex.name);let chip='';
+  if(h.length){const b=bestOf(h);chip=`<div class="hist-chip" onclick="toggleHist('${u}')">Last: ${fmtSets(h[0].s)} · Best: ${b.w?b.r+'×'+b.w+' lbs':b.r+' reps'} ▾</div>`;
+    if(openHist.has(u))chip+=`<div class="hist-detail">${h.slice(0,10).map(x=>`<div>${x.d}: ${fmtSets(x.s)}</div>`).join('')}<div>(reps×lbs)</div></div>`;}
+  const cols=ro?'26px 1fr 60px 32px':'26px 1fr 1fr 60px 32px';
+  const rows=L.sets.slice(0,n).map((s,si)=>`<div class="set-row${s.done?' row-done':''}" style="grid-template-columns:${cols}"><div class="set-num">${si+1}</div>
+    <input class="set-input" type="text" inputmode="numeric" placeholder="reps" value="${s.r}" oninput="setVal('${u}',${si},'r',this.value)">
+    ${ro?'':`<input class="set-input" type="number" inputmode="decimal" placeholder="lbs" value="${s.w}" oninput="setVal('${u}',${si},'w',this.value)">`}
+    <select class="set-input" onchange="setVal('${u}',${si},'rpe',this.value)">${['','10','9','8'].map(o=>`<option value="${o}"${s.rpe===o?' selected':''}>${o||'RPE'}</option>`).join('')}</select>
+    <button class="set-done-btn${s.done?' done':''}" onclick="toggleSet('${u}',${si})">✓</button></div>`).join('');
+  const pair=linkSrc&&linkSrc!==u&&bl===1?`<button class="btn btn-primary btn-sm" style="margin-top:6px" onclick="doLink('${u}')">⛓ Superset with selected</button>`:'';
+  return `<div class="exercise-card"><div class="ex-card-top"><span class="muscle-pill ${mc}">${ex.muscle}</span>
+    <div class="ex-info"><div class="ex-name">${ex.name}${ex.riley?' ⭐':''}</div><div class="ex-meta">${n} sets · ${ro?'reps only':ex.defaultReps}</div>${ex.note?`<div class="ex-note">${ex.note}</div>`:''}${chip}</div>
+    <div class="ex-btns"><button onclick="startLink('${u}')" title="Superset">${linkSrc===u?'✕':'＋'}</button><button onclick="openExForm({bi:${bi},ei:${ei}})">✎</button><button onclick="openReplaceModal(${bi},${ei})" style="color:var(--accent4)">↺</button><button onclick="deleteExercise(${bi},${ei})" style="color:var(--accent2)">🗑</button></div></div>
+    <div class="sets-table"><div class="sets-header" style="grid-template-columns:${cols}"><div class="sh-cell">SET</div><div class="sh-cell">REPS</div>${ro?'':'<div class="sh-cell">LBS</div>'}<div class="sh-cell">RPE</div><div class="sh-cell"></div></div>${rows}</div>${pair}</div>`;
+}
+function renderWorkout(){
+  ensureUids();const all=currentWorkout.flat();
+  const mins=Math.round(all.reduce((s,e)=>s+(e.sets||3),0)*2.5+5);
+  document.getElementById('workout-badges').innerHTML=`<span class="badge badge-time">⏱ ~${mins} min</span><span class="badge badge-count">${all.length} exercises</span>`;
+  let h=`<div style="font-size:.65rem;color:var(--muted);margin-bottom:.5rem;line-height:1.5">RPE: <b>10</b> couldn't do 1 more · <b>9</b> might've done 1 more · <b>8</b> could've done 2+</div>`;
+  currentWorkout.forEach((blk,bi)=>{h+=`<div class="superset-block">`;
+    if(blk.length>1)h+=`<div class="superset-header"><div class="superset-header-left"><div class="superset-dot"></div>SUPERSET</div><button class="btn btn-secondary btn-sm" onclick="splitBlock(${bi})">Split</button></div>`;
+    blk.forEach((ex,ei)=>h+=cardHtml(ex,bi,ei,blk.length));h+='</div>';});
+  document.getElementById('exercise-grid').innerHTML=h;updateProgress();updateBalanceViz();
+}
+function setVal(u,i,k,v){logs[u].sets[i][k]=v}
+function toggleSet(u,i){const L=logs[u],s=L.sets[i];s.done=!s.done;
+  if(L.sets.slice(0,findEx(u).sets||3).every(x=>x.done))L.collapsed=true;renderWorkout();}
+function toggleCollapse(u){logs[u].collapsed=!logs[u].collapsed;renderWorkout()}
+function toggleHist(u){openHist.has(u)?openHist.delete(u):openHist.add(u);renderWorkout()}
+function startLink(u){linkSrc=linkSrc===u?null:u;if(linkSrc)showToast('Tap "Superset with selected" on another exercise');renderWorkout()}
+function doLink(u){const a=currentWorkout.findIndex(b=>b.some(e=>e.uid===linkSrc)),b=currentWorkout.findIndex(x=>x.some(e=>e.uid===u));
+  if(a<0||b<0||a===b){linkSrc=null;return renderWorkout();}
+  currentWorkout[a].push(...currentWorkout[b]);currentWorkout.splice(b,1);linkSrc=null;renderWorkout();showToast('Superset created');}
+function splitBlock(bi){currentWorkout.splice(bi,1,...currentWorkout[bi].map(e=>[e]));renderWorkout()}
+function deleteExercise(bi,ei){const b=currentWorkout[bi];if(!b)return;delete logs[b[ei].uid];b.splice(ei,1);if(!b.length)currentWorkout.splice(bi,1);renderWorkout();showToast('Exercise removed');}
+function updateProgress(){let t=0,d=0;currentWorkout.flat().forEach(e=>{const n=e.sets||3;t+=n;d+=lg(e).sets.slice(0,n).filter(s=>s.done).length;});
+  const pt=document.getElementById('progress-text');if(!pt)return;pt.textContent=`${d} / ${t} sets`;
+  document.getElementById('progress-fill').style.width=(t?d/t*100:0)+'%';if(t&&d===t)document.getElementById('save-area').style.display='flex';}
+function startWorkout(){workoutActive=true;document.getElementById('progress-wrap').style.display='flex';document.getElementById('start-btn').style.display='none';document.getElementById('save-area').style.display='flex';showToast('Workout started!');}
+function startRest(){}function skipRest(){}
+
+// Search: broad across everything when typing
+function allEx(){return EXERCISES}
+function renderModalList(){const q=document.getElementById('modal-search').value.toLowerCase().trim(),seen=new Set();
+  mList=allEx().filter(e=>{if(seen.has(e.name))return false;seen.add(e.name);return q?(e.name.toLowerCase().includes(q)||e.muscle.toLowerCase().includes(q)):(modalFilter==='All'||e.muscle===modalFilter);});
+  document.getElementById('modal-list').innerHTML=`<div class="modal-ex-item" onclick="openExForm()"><b style="color:var(--accent3)">＋ Create new exercise</b></div>`+mList.map((e,i)=>`<div class="modal-ex-item" onclick="pickEx(${i})"><div><div class="modal-ex-name">${e.name}${e.riley?' ⭐':''}</div><div class="modal-ex-muscle">${e.muscle} · ${e.repsOnly?'reps only':e.defaultReps}</div></div><span style="color:var(--accent)">+</span></div>`).join('');}
+function renderModalListForReplace(){renderModalList()}
+function openM(t){document.getElementById('add-modal').classList.remove('hidden');document.getElementById('modal-search').value='';
+  document.querySelector('#add-modal .modal-header h3').textContent=t;
+  document.getElementById('modal-filters').innerHTML=['All','Chest','Back','Core','Shoulders','Legs','Biceps','Triceps'].map(m=>`<button class="filter-chip${m==='All'?' active':''}" onclick="setModalFilter('${m}',this)">${m}</button>`).join('');renderModalList();}
+function openAddModal(){replaceTarget=null;modalFilter='All';openM('Add Exercise')}
+function openReplaceModal(bi,ei){replaceTarget={bi,ei};modalFilter='All';openM('Replace: '+currentWorkout[bi][ei].name)}
+function pickEx(i){const e={...mList[i],uid:nuid()};
+  if(replaceTarget){const {bi,ei}=replaceTarget,old=currentWorkout[bi][ei];e.sets=old.sets;delete logs[old.uid];currentWorkout[bi][ei]=e;replaceTarget=null;showToast('Replaced with '+e.name);}
+  else currentWorkout.push([e]);
+  closeAddModal();renderWorkout();}
+
+// Create / edit exercise
+function openExForm(edit){formTarget=edit||null;
+  const ex=edit?currentWorkout[edit.bi][edit.ei]:{name:'',muscle:'Chest',sets:3};
+  const o=document.createElement('div');o.id='ex-form';o.className='modal-overlay';
+  o.innerHTML=`<div class="modal" style="height:auto;max-height:90vh;padding:1rem 1.25rem 1.5rem;overflow-y:auto"><h3 style="font-family:'Bebas Neue',cursive;font-size:1.5rem;margin-bottom:.6rem">${edit?'Edit':'New'} Exercise</h3>
+  <input id="f-name" class="fi" placeholder="Exercise name" value="${ex.name.replace(/"/g,'&quot;')}">
+  <select id="f-muscle" class="fi">${['Chest','Back','Core','Shoulders','Legs','Biceps','Triceps'].map(m=>`<option${m===ex.muscle?' selected':''}>${m}</option>`).join('')}</select>
+  <input id="f-sets" type="number" class="fi" placeholder="Sets" value="${ex.sets||3}" min="1" max="10">
+  <label style="display:flex;gap:8px;align-items:center;font-size:.85rem;margin-bottom:1rem"><input type="checkbox" id="f-ro" ${ex.repsOnly?'checked':''}> Reps only (no weight — pull ups, push ups)</label>
+  <button class="btn btn-primary btn-full" onclick="saveExForm()">Save</button>
+  <button class="btn btn-secondary btn-full" style="margin-top:.5rem" onclick="document.getElementById('ex-form').remove()">Cancel</button></div>`;
+  document.body.appendChild(o);}
+function saveExForm(){
+  const name=document.getElementById('f-name').value.trim();if(!name)return showToast('Enter a name');
+  const d={muscle:document.getElementById('f-muscle').value,sets:+document.getElementById('f-sets').value||3,repsOnly:document.getElementById('f-ro').checked};
+  document.getElementById('ex-form').remove();
+  if(formTarget){const ex=currentWorkout[formTarget.bi][formTarget.ei],old=ex.name;Object.assign(ex,{name},d);
+    const OV=JSON.parse(localStorage.getItem('apexOv')||'{}');OV[name]=d;localStorage.setItem('apexOv',JSON.stringify(OV));
+    EXERCISES.forEach(e=>{if(e.name===old)Object.assign(e,{name},d)});
+    if(d.repsOnly)lg(ex).sets.forEach(s=>s.w='');renderWorkout();showToast('Exercise updated');}
+  else{const e={name,...d,defaultReps:d.repsOnly?'AMRAP':'8-12',compound:false,restSecs:60,custom:true};
+    const c=JSON.parse(localStorage.getItem('apexCustom')||'[]');c.push(e);localStorage.setItem('apexCustom',JSON.stringify(c));
+    EXERCISES.push(e);mList=[e];pickEx(0);}
+}
+
+function saveWorkout(){
+  if(!currentWorkout.length)return;
+  const exercises=currentWorkout.flat().map(ex=>({name:ex.name,muscle:ex.muscle,repsOnly:!!ex.repsOnly,sets:lg(ex).sets.slice(0,ex.sets||3).map(s=>({weight:s.w,reps:s.r,rpe:s.rpe,done:s.done}))}));
+  const w={id:Date.now(),date:new Date().toLocaleDateString('en-AU',{weekday:'long',day:'numeric',month:'long',year:'numeric'}),energy:selectedEnergy,exercises,sauna:saunaChecked,notes:(document.getElementById('workout-notes')?.value||'').trim(),gymDuration:gymEnd&&gymStart?fmtTime(gymEnd-gymStart):null,coachNote:generatePostWorkoutCoach(exercises)};
+  const hs=getHistory();hs.unshift(w);localStorage.setItem('apexHistory',JSON.stringify(hs));
+  showToast('💾 Workout saved!');currentWorkout=[];logs={};
+  const n=document.getElementById('workout-notes');if(n)n.value='';
+  ['save-area','progress-wrap'].forEach(id=>document.getElementById(id).style.display='none');
+  document.getElementById('exercise-grid').innerHTML='<div class="empty-state"><span class="big">✓</span>Workout saved! Tap New to generate another.</div>';renderCoachNote();}
+</script>
+<script>
+// ===== TEMPLATES + SHARE CODES =====
+// To enable short 6-character codes that work across phones, fill in these two values
+// from Firebase (Project settings > Your apps > firebaseConfig). Leave blank and
+// sharing falls back to a long copy/paste code that needs no backend.
+const FB={projectId:'apex-6603d',apiKey:'AIzaSyCGoHbCxAkOIui1zs9mU78j6OeN-uQ-c7k'};
+const cloudOn=()=>!!(FB.projectId&&FB.apiKey);
+const fsUrl=c=>`https://firestore.googleapis.com/v1/projects/${FB.projectId}/databases/(default)/documents/templates/${c}?key=${FB.apiKey}`;
+const esc=s=>String(s).replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
+const getTpls=()=>{try{return JSON.parse(localStorage.getItem('apexTemplates')||'[]')}catch{return[]}};
+const setTpls=a=>localStorage.setItem('apexTemplates',JSON.stringify(a));
+const newCode=()=>Array.from({length:6},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random()*32)]).join('');
+const slimBlocks=b=>b.map(bl=>bl.map(e=>({n:e.name,m:e.muscle,s:e.sets||3,r:e.defaultReps||'8-12',o:e.repsOnly?1:0,c:e.compound?1:0,l:e.riley?1:0,t:e.note||''})));
+const fullBlocks=sl=>sl.map(bl=>bl.map(e=>({name:e.n,muscle:e.m,sets:e.s,defaultReps:e.r,repsOnly:!!e.o,compound:!!e.c,riley:!!e.l,note:e.t||undefined,restSecs:60})));
+const encBlocks=b=>btoa(unescape(encodeURIComponent(JSON.stringify(b)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+function decBlocks(c){c=c.replace(/-/g,'+').replace(/_/g,'/');c+='==='.slice((c.length+3)%4);return JSON.parse(decodeURIComponent(escape(atob(c))));}
+
+async function pushCloud(t){
+  if(!t.code){for(let i=0;i<4&&!t.code;i++){const c=newCode();if((await fetch(fsUrl(c))).status===404)t.code=c;}if(!t.code)throw 0;}
+  const r=await fetch(fsUrl(t.code),{method:'PATCH',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({fields:{name:{stringValue:t.name},data:{stringValue:JSON.stringify(t.blocks)}}})});
+  if(!r.ok)throw 0;
+}
+function applyTpl(name,blocks){
+  currentWorkout=fullBlocks(blocks);logs={};linkSrc=null;lockedBlocks.clear();completedSets.clear();workoutActive=false;
+  document.getElementById('checkin-overlay').classList.add('hidden');
+  document.getElementById('workout-title').textContent=name;
+  ['save-area','progress-wrap'].forEach(id=>document.getElementById(id).style.display='none');
+  document.getElementById('start-btn').style.display='inline-flex';
+  closePartnerModal();renderWorkout();showToast('Template loaded — your own separate session');
+}
+function useTpl(id){const t=getTpls().find(x=>x.id===id);if(t)applyTpl(t.name,t.blocks)}
+function delTpl(id){if(!confirm('Delete this template from your phone?'))return;setTpls(getTpls().filter(t=>t.id!==id));renderPartnerSheet('home')}
+async function saveTpl(){
+  const name=document.getElementById('tpl-name').value.trim();if(!name)return showToast('Name your template');
+  const T=getTpls(),blocks=slimBlocks(currentWorkout);let t=T.find(x=>x.name.toLowerCase()===name.toLowerCase());
+  if(t){t.blocks=blocks;if(t.code&&cloudOn())try{await pushCloud(t)}catch(e){}}
+  else T.unshift({id:Date.now(),name,blocks,code:null});
+  setTpls(T);showToast('Template saved');renderPartnerSheet('home');
+}
+async function shareTpl(id){
+  const T=getTpls(),t=T.find(x=>x.id===id);if(!t)return;
+  if(cloudOn()){try{await pushCloud(t);setTpls(T);return renderPartnerSheet('share',{t,code:t.code,cloud:true});}
+    catch(e){showToast('Cloud share failed — check Firebase setup');}}
+  renderPartnerSheet('share',{t,code:encBlocks(t.blocks),cloud:false});
+}
+async function loadByCode(){
+  const raw=(document.getElementById('join-code-input')?.value||'').trim().replace(/\s+/g,'');
+  if(!raw)return showToast('Enter a code');
+  try{let name='Shared workout',blocks;
+    if(raw.length<=10){
+      if(!cloudOn())return showToast('Short codes need Firebase set up in this app');
+      const r=await fetch(fsUrl(raw.toUpperCase()));if(!r.ok)return showToast('Code not found');
+      const f=(await r.json()).fields;blocks=JSON.parse(f.data.stringValue);name=f.name?.stringValue||name;
+    }else blocks=decBlocks(raw);
+    const T=getTpls();T.unshift({id:Date.now(),name,blocks,code:null});setTpls(T);applyTpl(name,blocks);
+  }catch(e){showToast('Could not read that code')}
+}
+function sharePartnerCode(code){const text=`Here's my APEX workout template. In APEX tap Templates > Enter a code:\n\n${code}`;
+  if(navigator.share)navigator.share({text}).catch(()=>{});else navigator.clipboard?.writeText(text).then(()=>showToast('Copied'));}
+function openPartnerModal(){renderPartnerSheet('home');document.getElementById('partner-modal').classList.remove('hidden')}
+function renderPartnerSheet(view,x){
+  const s=document.getElementById('partner-sheet'),T=getTpls();
+  const back=`<button class="btn btn-secondary btn-full" style="margin-top:.5rem" onclick="renderPartnerSheet('home')">← Back</button>`;
+  if(view==='save'){
+    s.innerHTML=`<div class="partner-title">Save Template</div><div class="partner-sub">Saves these ${currentWorkout.flat().length} exercises (and any supersets). Weights and reps you've logged are not included.</div>
+    <input id="tpl-name" class="fi" placeholder="e.g. Push Day A" value="${esc(document.getElementById('workout-title').textContent==="Today's Workout"?'':document.getElementById('workout-title').textContent)}">
+    <button class="btn btn-primary btn-full" onclick="saveTpl()">Save Template</button>${back}`;
+  }else if(view==='share'){
+    s.innerHTML=`<div class="partner-title">Share "${esc(x.t.name)}"</div>
+    <div class="partner-sub">${x.cloud?'Give your partner this code. They tap Templates > Enter a code. This template keeps the same code every time you share it.':'Firebase isn\'t set up yet, so this is a long code. Copy it and send it as a message.'}</div>
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:.9rem;margin-bottom:.75rem;text-align:center;word-break:break-all;font-family:'${x.cloud?'Bebas Neue':'Space Mono'}',monospace;font-size:${x.cloud?'2.6rem':'.7rem'};letter-spacing:${x.cloud?'.2em':'0'};color:var(--accent)">${x.code}</div>
+    <button class="btn btn-primary btn-full" style="margin-bottom:.5rem" onclick="copyPartnerCode('${x.code}')">📋 Copy Code</button>
+    <button class="btn btn-secondary btn-full" onclick="sharePartnerCode('${x.code}')">↗ Send via Messages</button>${back}`;
+  }else if(view==='join'){
+    s.innerHTML=`<div class="partner-title">Enter a Code</div><div class="partner-sub">Their exercises load as a new template on your phone. Everything you log stays separate from theirs.</div>
+    <input id="join-code-input" class="fi" placeholder="ABC123" autocapitalize="characters" autocomplete="off" style="text-align:center;letter-spacing:.15em">
+    <button class="btn btn-primary btn-full" onclick="loadByCode()">Load Workout →</button>${back}`;
+  }else{
+    s.innerHTML=`<div class="partner-title">📚 Workout Templates</div>
+    <div class="partner-sub">Build a workout, save it, share its code. Everyone who loads it gets their own separate session.</div>
+    ${currentWorkout.length?`<button class="btn btn-primary btn-full" style="margin-bottom:.75rem" onclick="renderPartnerSheet('save')">💾 Save current workout as template</button>`:''}
+    ${T.length?T.map(t=>`<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:9px 0;border-bottom:1px solid var(--border)"><div style="min-width:0"><div style="font-weight:600;font-size:.88rem">${esc(t.name)}</div><div style="font-size:.68rem;color:var(--muted)">${t.blocks.flat().length} exercises${t.code?' · code '+t.code:''}</div></div><div style="display:flex;gap:4px;flex-shrink:0"><button class="btn btn-primary btn-sm" onclick="useTpl(${t.id})">Use</button><button class="btn btn-secondary btn-sm" onclick="shareTpl(${t.id})">Share</button><button class="del-btn" onclick="delTpl(${t.id})">🗑</button></div></div>`).join(''):'<div style="color:var(--muted);font-size:.8rem;padding:6px 0 10px">No templates yet.</div>'}
+    <button class="btn btn-secondary btn-full" style="margin-top:.75rem" onclick="renderPartnerSheet('join')">🔗 Enter a code</button>
+    <button class="btn btn-secondary btn-full" style="margin-top:.5rem" onclick="closePartnerModal()">Close</button>`;
+  }
+}
+// UI wiring: rename button, add "build from scratch" + "templates" on the check-in screen
+(function(){
+  const pb=document.querySelector('button[onclick="openPartnerModal()"]');if(pb)pb.textContent='📚 Templates';
+  const go=document.querySelector('#checkin-overlay .checkin-btn');if(!go)return;
+  const mk=(t,f)=>{const b=document.createElement('button');b.className='btn btn-secondary btn-full';b.style.cssText='max-width:480px;margin-top:.6rem;justify-content:center';b.textContent=t;b.onclick=f;go.after(b);return b;};
+  mk('📚 Templates',openPartnerModal);
+  mk('✏️ Build from scratch',()=>{currentWorkout=[];logs={};linkSrc=null;
+    document.getElementById('checkin-overlay').classList.add('hidden');document.getElementById('workout-title').textContent='Custom Workout';
+    document.getElementById('start-btn').style.display='inline-flex';renderWorkout();});
+})();
+</script>
 </body>
 </html>
