@@ -2384,5 +2384,399 @@ function renderPartnerSheet(view,x){
     document.getElementById('start-btn').style.display='inline-flex';renderWorkout();});
 })();
 </script>
+<style>.set-row.row-done .set-input{opacity:1}</style>
+<script>
+// ===== Coach note: forward-looking at workout start, recap only after saving =====
+// (Bug was: the note always summarized your LAST saved session, even on a brand-new workout.)
+function renderCoachNote(){
+  const area=document.getElementById('coach-note-area');if(!area)return;
+  const hist=getHistory();let label,msg;
+  if(!currentWorkout.length){
+    const last=hist[0];if(!last){area.innerHTML='';return;}
+    const sets=last.exercises.reduce((s,e)=>s+(e.sets||[]).filter(x=>x.done).length,0),prs=[];
+    last.exercises.forEach(e=>{const prev=getPrevBest(e.name,last.id),top=Math.max(0,...(e.sets||[]).map(s=>+s.weight||0));if(prev&&top>parseFloat(prev))prs.push(e.name+' '+top+' lbs');});
+    label='Session recap';msg=`${sets} sets done.`+(prs.length?` 🏆 New PBs: ${prs.slice(0,3).join(', ')}.`:'')+(last.coachNote?' '+last.coachNote:'');
+  }else{
+    const rec=getRecentlyTrained(),warn=[...new Set(currentWorkout.flat().map(e=>e.muscle).filter(m=>rec[m]))],tips=[];
+    currentWorkout.flat().forEach(e=>{const h=exHist(e.name);if(!h.length)return;const b=bestOf([h[0]]);if(b.w)tips.push(`${e.name}: beat ${b.w} lbs`);else if(b.r)tips.push(`${e.name}: beat ${b.r} reps`);});
+    if(!warn.length&&!tips.length){area.innerHTML='';return;}
+    label="Today's targets";msg=(warn.length?`⚠️ ${warn.join(', ')} trained recently — mind recovery. `:'')+(tips.length?`📈 ${tips.slice(0,3).join(' · ')}`:'');
+  }
+  area.innerHTML=`<div class="coach-note"><div class="coach-avatar">AI</div><div><div class="coach-label">Apex Coach · ${label}</div><div class="coach-text">${msg}</div></div></div>`;
+}
+const _rw=renderWorkout;
+renderWorkout=function(){_rw();if(currentWorkout.length)renderCoachNote();else{const a=document.getElementById('coach-note-area');if(a)a.innerHTML='';}};
+
+// ===== Card additions: graph button + "Done — collapse" button when reopened =====
+const _card=cardHtml;
+cardHtml=function(ex,bi,ei,bl){
+  let h=_card(ex,bi,ei,bl);const L=logs[ex.uid];
+  if(!L||L.collapsed)return h;
+  h=h.replace('<div class="ex-btns">',`<div class="ex-btns"><button onclick="openGraph('${ex.uid}')" title="Progress graph">📈</button>`);
+  if(L.sets.slice(0,ex.sets||3).every(s=>s.done))
+    h=h.replace(/<\/div>$/,`<button class="btn btn-success btn-full" style="margin-top:8px" onclick="toggleCollapse('${ex.uid}')">✓ Done — collapse</button></div>`);
+  return h;
+};
+
+// ===== Progress graph: date on x, weight + reps on y (top set of each session) =====
+function exSeries(name){const pts=[];getHistory().slice().reverse().forEach(w=>w.exercises.forEach(e=>{
+  if(e.name!==name)return;let best=null;
+  (e.sets||[]).forEach(s=>{const wt=+s.weight||0,r=+s.reps||0;if(!wt&&!r)return;if(!best||wt>best.w||(wt===best.w&&r>best.r))best={w:wt,r};});
+  if(best)pts.push({t:w.id,...best});}));return pts;}
+function openGraph(u){
+  const ex=findEx(u);if(!ex)return;const P=exSeries(ex.name);
+  const W=340,H=210,L=38,R=38,T=16,B=30,iw=W-L-R,ih=H-T-B,hasW=P.some(p=>p.w>0);
+  const mw=Math.max(...P.map(p=>p.w),1)*1.1,mr=Math.max(...P.map(p=>p.r),1)*1.1;
+  const X=i=>L+(P.length===1?iw/2:i*iw/(P.length-1)),YW=v=>T+ih-v/mw*ih,YR=v=>T+ih-v/mr*ih;
+  const series=(f,k,c)=>`<polyline fill="none" stroke="${c}" stroke-width="2" points="${P.map((p,i)=>X(i)+','+f(p[k])).join(' ')}"/>`+P.map((p,i)=>`<circle cx="${X(i)}" cy="${f(p[k])}" r="3.5" fill="${c}"/>`).join('');
+  const step=Math.ceil(P.length/6),fd=t=>new Date(t).toLocaleDateString('en-AU',{day:'numeric',month:'short'});
+  const ticks=P.map((p,i)=>(i%step===0||i===P.length-1)?`<text x="${X(i)}" y="${H-10}" fill="#8a8aa5" font-size="9" text-anchor="middle">${fd(p.t)}</text>`:'').join('');
+  const svg=`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">
+    <line x1="${L}" y1="${T}" x2="${W-R}" y2="${T}" stroke="#22222e"/><line x1="${L}" y1="${T+ih}" x2="${W-R}" y2="${T+ih}" stroke="#33334a"/>
+    ${hasW?`<text x="${L-5}" y="${T+4}" fill="#ff9500" font-size="9" text-anchor="end">${Math.round(mw)}</text><text x="${L-5}" y="${T+ih}" fill="#ff9500" font-size="9" text-anchor="end">0</text>`:''}
+    <text x="${W-R+5}" y="${T+4}" fill="#00e5ff" font-size="9">${Math.round(mr)}</text><text x="${W-R+5}" y="${T+ih}" fill="#00e5ff" font-size="9">0</text>
+    ${hasW?series(YW,'w','#ff9500'):''}${series(YR,'r','#00e5ff')}${ticks}</svg>
+    <div style="font-size:.68rem;color:var(--muted);display:flex;gap:14px;justify-content:center">${hasW?'<span style="color:#ff9500">● Weight (lbs)</span>':''}<span style="color:#00e5ff">● Reps</span></div>
+    <div style="font-size:.62rem;color:var(--muted);text-align:center;margin-top:4px">Top set from each session</div>`;
+  document.getElementById('graph-modal')?.remove();
+  const o=document.createElement('div');o.id='graph-modal';o.className='modal-overlay';o.onclick=e=>{if(e.target===o)o.remove()};
+  o.innerHTML=`<div class="modal" style="height:auto;max-height:85vh;padding:1rem 1.1rem 1.4rem;overflow-y:auto">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.6rem"><h3 style="font-family:'Bebas Neue',cursive;font-size:1.4rem;letter-spacing:.05em">${esc(ex.name)}</h3><button class="modal-close" onclick="document.getElementById('graph-modal').remove()">✕</button></div>
+    ${P.length?svg:'<div style="color:var(--muted);font-size:.85rem;padding:1.5rem 0;text-align:center">No saved history for this exercise yet. Save a workout with it and the graph will appear.</div>'}</div>`;
+  document.body.appendChild(o);
+}
+</script>
+<script>
+// ===== Confirm before discarding an unsaved workout (New + Discard buttons) =====
+function openCheckin(){
+  if(currentWorkout.length&&!confirm("Discard this workout without saving? Everything you've logged so far will be lost."))return;
+  document.getElementById('checkin-overlay').classList.remove('hidden');
+}
+
+// ===== HOME: logo, quote, month calendar, two actions =====
+const QUOTES=[
+ "Muscle talks to the rest of your body. Every contraction releases signals that sharpen your brain and lift your mood.",
+ "Exercise feeds your brain a protein called BDNF, fertilizer for the neurons that learn, focus and remember.",
+ "Strength is built in recovery. The workout is the invitation; sleep and food do the building.",
+ "Motivation follows action. Start the first set and your mind will catch up with your body.",
+ "Training teaches your nervous system to stay calm under load. That calm travels well beyond the gym.",
+ "You're not just lifting weight. You're practicing doing hard things when you don't feel like it.",
+ "Your heart gets stronger the same way your will does: by being asked to work, again and again.",
+ "Bones, tendons and muscles all adapt to the load you give them. Ask for more, patiently, and they answer.",
+ "Effort today changes your chemistry for hours. A short session can turn the whole day around.",
+ "Consistency beats intensity. The body remembers what you repeat."];
+let calM=new Date().getMonth(),calY=new Date().getFullYear(),calSel=null;
+const pad=n=>String(n).padStart(2,'0');
+const dkey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const getOut=()=>{try{return JSON.parse(localStorage.getItem('apexOutside')||'[]')}catch{return[]}};
+const ICONS={Pilates:'🧘',Run:'🏃',Walk:'🚶',Yoga:'🧘',Cycling:'🚴',Swim:'🏊',Sports:'⚽',Other:'💪'};
+function dayMap(){const m={},g=k=>m[k]=m[k]||{a:[],o:[]};
+  getHistory().forEach(w=>g(dkey(new Date(w.id))).a.push(w));getOut().forEach(o=>g(o.date).o.push(o));return m;}
+function calNav(d){calM+=d;if(calM<0){calM=11;calY--}if(calM>11){calM=0;calY++}calSel=null;renderHome();}
+function selDay(k){calSel=calSel===k?null:k;renderHome();}
+function startApex(){showPage('workout');openCheckin();}
+function renderHome(){
+  const pg=document.getElementById('page-home'),map=dayMap(),today=dkey(new Date());
+  const first=new Date(calY,calM,1).getDay(),days=new Date(calY,calM+1,0).getDate();
+  const q=QUOTES[Math.floor((Date.now()-new Date(new Date().getFullYear(),0,0))/864e5)%QUOTES.length];
+  let cells='';for(let i=0;i<first;i++)cells+='<div></div>';
+  for(let d=1;d<=days;d++){const k=calY+'-'+pad(calM+1)+'-'+pad(d),e=map[k],n=e?e.a.length+e.o.length:0,sel=k===calSel,t=k===today;
+    cells+=`<div onclick="selDay('${k}')" style="min-width:0;min-height:48px;border:1px solid ${sel?'var(--accent)':t?'rgba(0,229,255,.45)':'var(--border)'};background:${n?'rgba(127,255,107,.07)':'var(--surface)'};border-radius:8px;padding:4px 5px;display:flex;flex-direction:column;justify-content:space-between;cursor:pointer"><span style="font-size:.7rem;font-weight:600;color:${t?'var(--accent)':'var(--muted)'}">${d}</span>${n?`<span style="align-self:center;font-family:'Space Mono',monospace;font-size:.85rem;font-weight:700;color:var(--accent3)">${n}</span>`:''}</div>`;}
+  let detail='';
+  if(calSel){const e=map[calSel],nice=new Date(calSel+'T00:00').toLocaleDateString('en-AU',{weekday:'long',day:'numeric',month:'long'});
+    detail=`<div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:.9rem 1rem;margin-top:.75rem"><div style="font-weight:700;font-size:.9rem;margin-bottom:.4rem">${nice}</div>`;
+    if(e){e.a.forEach(w=>detail+=`<div style="padding:6px 0;border-top:1px solid var(--border);font-size:.82rem">🏋️ <b>APEX session</b> · ${w.exercises.length} exercises${w.gymDuration?' · '+w.gymDuration:''}${w.sauna?' · 🧖 sauna':''}${w.notes?`<div style="color:var(--muted);font-size:.74rem;margin-top:2px">📝 ${esc(w.notes)}</div>`:''}</div>`);
+      e.o.forEach(o=>detail+=`<div style="padding:6px 0;border-top:1px solid var(--border);font-size:.82rem;display:flex;justify-content:space-between;gap:8px"><div>${ICONS[o.type]||'💪'} <b>${esc(o.type)}</b>${o.mins?' · '+esc(o.mins)+' min':''}${o.where?' · '+esc(o.where):''}${o.notes?`<div style="color:var(--muted);font-size:.74rem;margin-top:2px">📝 ${esc(o.notes)}</div>`:''}</div><button class="del-btn" onclick="delOutside(${o.id})">🗑</button></div>`);}
+    else detail+='<div style="color:var(--muted);font-size:.8rem">Nothing logged.</div>';
+    detail+=`<button class="btn btn-secondary btn-sm" style="margin-top:.6rem" onclick="openOutside('${calSel}')">＋ Add outside workout on this day</button></div>`;}
+  const inProg=currentWorkout.length>0;
+  pg.innerHTML=`<div class="wrap" style="padding-top:1.25rem;padding-bottom:1rem">
+    <div class="checkin-logo" style="text-align:center">APEX</div>
+    <div class="quote-box" style="margin:.5rem 0 1rem">${q}</div>
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:.9rem">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.6rem">
+        <button class="btn btn-secondary btn-sm" onclick="calNav(-1)">‹</button>
+        <div style="font-family:'Bebas Neue',cursive;font-size:1.3rem;letter-spacing:.06em">${new Date(calY,calM,1).toLocaleDateString('en-AU',{month:'long',year:'numeric'})}</div>
+        <button class="btn btn-secondary btn-sm" onclick="calNav(1)">›</button></div>
+      <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-bottom:4px">${'SMTWTFS'.split('').map(c=>`<div style="text-align:center;font-family:'Space Mono',monospace;font-size:.58rem;color:var(--muted)">${c}</div>`).join('')}</div>
+      <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px">${cells}</div>
+      <div style="font-size:.62rem;color:var(--muted);margin-top:.5rem;text-align:center">Number = workouts that day · tap a day for details</div>
+    </div>${detail}
+    <div style="display:flex;flex-direction:column;gap:.6rem;margin-top:1rem">
+      ${inProg?`<button class="btn btn-primary btn-full" style="padding:15px;font-size:.95rem" onclick="showPage('workout')">▶ Resume current workout</button>`:''}
+      <button class="btn ${inProg?'btn-secondary':'btn-primary'} btn-full" style="padding:15px;font-size:.95rem" onclick="startApex()">${inProg?'Start a new APEX session':'▶ Start an APEX session'}</button>
+      <button class="btn btn-secondary btn-full" style="padding:15px;font-size:.95rem" onclick="openOutside()">＋ Add a workout from outside APEX</button>
+    </div></div>`;
+}
+
+// ===== Outside workouts (Pilates class, run, etc.) =====
+function openOutside(date){
+  document.getElementById('out-form')?.remove();
+  const o=document.createElement('div');o.id='out-form';o.className='modal-overlay';
+  o.innerHTML=`<div class="modal" style="height:auto;max-height:90vh;padding:1rem 1.25rem 1.5rem;overflow-y:auto"><h3 style="font-family:'Bebas Neue',cursive;font-size:1.5rem;margin-bottom:.6rem">Outside Workout</h3>
+  <select id="o-type" class="fi">${Object.keys(ICONS).map(t=>`<option>${t}</option>`).join('')}</select>
+  <input id="o-date" type="date" class="fi" value="${date||dkey(new Date())}">
+  <input id="o-mins" type="number" inputmode="numeric" class="fi" placeholder="Minutes (optional)">
+  <input id="o-where" class="fi" placeholder="Where / which studio (optional)">
+  <textarea id="o-notes" class="fi" rows="3" placeholder="Notes: class name, instructor, how it felt…" style="resize:none"></textarea>
+  <button class="btn btn-primary btn-full" onclick="saveOutside()">Save</button>
+  <button class="btn btn-secondary btn-full" style="margin-top:.5rem" onclick="document.getElementById('out-form').remove()">Cancel</button></div>`;
+  document.body.appendChild(o);
+}
+function saveOutside(){
+  const v=id=>document.getElementById(id).value.trim(),date=v('o-date');if(!date)return showToast('Pick a date');
+  const L=getOut();L.push({id:Date.now(),date,type:v('o-type'),mins:v('o-mins'),where:v('o-where'),notes:v('o-notes')});
+  localStorage.setItem('apexOutside',JSON.stringify(L));document.getElementById('out-form').remove();
+  const [y,m]=date.split('-').map(Number);calY=y;calM=m-1;calSel=date;
+  showPage('home');showToast('Workout added');
+}
+function delOutside(id){if(!confirm('Delete this workout?'))return;localStorage.setItem('apexOutside',JSON.stringify(getOut().filter(o=>o.id!==id)));renderHome();}
+
+// ===== Wire up: Home page + tab, make Home the landing screen =====
+(function(){
+  const pg=document.createElement('div');pg.className='page';pg.id='page-home';document.getElementById('page-workout').before(pg);
+  const tb=document.createElement('button');tb.className='tab-btn';tb.setAttribute('onclick',"showPage('home',this)");
+  tb.innerHTML='<svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>Home';
+  document.querySelector('.tab-bar').prepend(tb);
+  const _sp=showPage;
+  showPage=function(p,b){_sp(p,b);
+    document.querySelectorAll('.tab-btn').forEach(x=>x.classList.toggle('active',(x.getAttribute('onclick')||'').includes("'"+p+"'")));
+    const top=document.querySelector('body > nav:not(.tab-bar)');if(top)top.style.display=p==='home'?'none':'';
+    if(p==='home')renderHome();};
+  document.getElementById('checkin-overlay').classList.add('hidden');
+  showPage('home');
+})();
+</script>
+<style>
+/* Bug fix: the generic `nav{top:0}` rule was also pinning the tab bar to the TOP of the screen,
+   covering the APEX title. Pin it to the bottom where it belongs. */
+.tab-bar{top:auto!important;bottom:0!important;height:auto;min-height:62px}
+</style>
+<script>
+// Remove Push Up + Squattie counters (log them as an outside workout or as exercises in a session)
+document.querySelectorAll('.tab-btn').forEach(b=>{const o=b.getAttribute('onclick')||'';if(o.includes("'pushups'")||o.includes("'squattie'"))b.remove();});
+['page-pushups','page-squattie'].forEach(id=>document.getElementById(id)?.remove());
+Object.assign(ICONS,{'Push Ups':'💪','Squats':'🦵'});
+if(!EXERCISES.some(e=>e.name==='Air Squats'))EXERCISES.push({name:'Air Squats',muscle:'Legs',sets:3,defaultReps:'AMRAP',compound:true,restSecs:60,repsOnly:true});
+
+// Back button on the check-in screen -> Home
+(function(){
+  const ov=document.getElementById('checkin-overlay');if(!ov)return;
+  const b=document.createElement('button');b.className='btn btn-secondary btn-sm';b.textContent='← Home';
+  b.style.cssText='align-self:flex-start;margin-bottom:1rem';
+  b.onclick=()=>{ov.classList.add('hidden');showPage('home');};
+  ov.prepend(b);
+})();
+</script>
+<script>
+// ===== Outside workout: full screen, free-text type =====
+const gymList=()=>[...new Set([...getHistory().map(w=>w.gym),...getOut().map(o=>o.where)].filter(Boolean))];
+function openOutside(date){
+  const types=[...new Set(['Pilates class','Run','Walk','Yoga','Cycling','Swim','Push Ups','Squats',...getOut().map(o=>o.type)])];
+  let pg=document.getElementById('page-outside');
+  if(!pg){pg=document.createElement('div');pg.className='page';pg.id='page-outside';document.getElementById('page-home').after(pg);}
+  const L=t=>`<div style="font-family:'Space Mono',monospace;font-size:.6rem;color:var(--muted);letter-spacing:.12em;text-transform:uppercase;margin:.2rem 0 .35rem">${t}</div>`;
+  pg.innerHTML=`<div class="wrap" style="padding-top:1rem;padding-bottom:1.5rem">
+    <button class="btn btn-secondary btn-sm" onclick="showPage('home')">← Home</button>
+    <div style="padding:1rem 0 .75rem"><h2 style="font-family:'Bebas Neue',cursive;font-size:2rem;letter-spacing:.05em">Outside Workout</h2><p style="color:var(--muted);font-size:.8rem">Log anything you did outside an APEX session.</p></div>
+    ${L('What did you do?')}<input id="o-type" class="fi" list="o-type-list" placeholder="e.g. Reformer Pilates, 5k run, pickup basketball" autocomplete="off"><datalist id="o-type-list">${types.map(t=>`<option value="${esc(t)}">`).join('')}</datalist>
+    ${L('Date')}<input id="o-date" type="date" class="fi" value="${date||dkey(new Date())}">
+    ${L('Minutes (optional)')}<input id="o-mins" type="number" inputmode="numeric" class="fi" placeholder="45">
+    ${L('Where (optional)')}<input id="o-where" class="fi" list="o-where-list" placeholder="Studio, gym, trail…" autocomplete="off"><datalist id="o-where-list">${gymList().map(g=>`<option value="${esc(g)}">`).join('')}</datalist>
+    ${L('Notes')}<textarea id="o-notes" class="fi" rows="5" placeholder="Class name, instructor, how it felt…" style="resize:none"></textarea>
+    <button class="btn btn-primary btn-full" style="padding:14px" onclick="saveOutside()">Save Workout</button></div>`;
+  showPage('outside');window.scrollTo(0,0);
+}
+function saveOutside(){
+  const v=id=>document.getElementById(id).value.trim(),date=v('o-date'),type=v('o-type');
+  if(!type)return showToast('Enter what you did');if(!date)return showToast('Pick a date');
+  const L=getOut();L.push({id:Date.now(),date,type,mins:v('o-mins'),where:v('o-where'),notes:v('o-notes')});
+  localStorage.setItem('apexOutside',JSON.stringify(L));
+  const [y,m]=date.split('-').map(Number);calY=y;calM=m-1;calSel=date;showPage('home');showToast('Workout added');
+}
+
+// ===== Which gym am I at (APEX session) =====
+document.getElementById('workout-badges').insertAdjacentHTML('afterend',
+  `<input id="gym-name" class="fi" list="gym-list" placeholder="📍 Which gym are you at?" autocomplete="off" style="margin:.6rem 0 0"><datalist id="gym-list"></datalist>`);
+const refreshGyms=()=>{document.getElementById('gym-list').innerHTML=gymList().map(g=>`<option value="${esc(g)}">`).join('');};
+document.getElementById('gym-name').value=localStorage.getItem('apexLastGym')||'';refreshGyms();
+const _sw=saveWorkout;
+saveWorkout=function(){
+  const g=(document.getElementById('gym-name')?.value||'').trim(),n=getHistory().length;_sw();
+  const h=getHistory();if(h.length>n){if(g){h[0].gym=g;localStorage.setItem('apexHistory',JSON.stringify(h));localStorage.setItem('apexLastGym',g);}refreshGyms();}
+};
+// show the gym in History and in the calendar day details
+const _rh=renderHistory;
+renderHistory=function(){_rh();const H=getHistory();
+  document.querySelectorAll('#history-list .history-card').forEach((c,i)=>{const g=H[i]&&H[i].gym,m=c.querySelector('.history-meta');if(g&&m)m.append(' · 📍 '+g);});};
+const _rhome=renderHome;
+renderHome=function(){_rhome();if(!calSel)return;const e=dayMap()[calSel];if(!e)return;
+  [...document.querySelectorAll('#page-home b')].filter(b=>b.textContent==='APEX session').forEach((b,i)=>{const g=e.a[i]&&e.a[i].gym;if(g)b.after(document.createTextNode(' · 📍 '+g));});};
+</script>
+<script>
+// Workout tab only shows while a workout is active (exercises on screen, or you're on the workout screen)
+const wkTab=[...document.querySelectorAll('.tab-btn')].find(b=>(b.getAttribute('onclick')||'').includes("'workout'"));
+function syncWkTab(){if(!wkTab)return;const on=currentWorkout.length>0||document.getElementById('page-workout').classList.contains('active');wkTab.style.display=on?'':'none';}
+const _rw2=renderWorkout;renderWorkout=function(){_rw2();syncWkTab();};
+const _sp2=showPage;showPage=function(p,b){_sp2(p,b);syncWkTab();};
+const _sw2=saveWorkout;saveWorkout=function(){_sw2();syncWkTab();};
+syncWkTab();
+</script>
+<style>
+/* Home = one fixed screen, no scrolling. Day details open in a sheet instead of pushing content down. */
+body.home-view{padding-bottom:0!important;min-height:0!important;height:100vh;height:100dvh;overflow:hidden}
+#page-home.active{height:calc(100vh - 62px - env(safe-area-inset-bottom));height:calc(100dvh - 62px - env(safe-area-inset-bottom));
+  display:flex;flex-direction:column;overflow:hidden}
+.home-wrap{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;padding:10px 14px 8px;max-width:640px;width:100%;margin:0 auto}
+.home-top{flex-shrink:0;text-align:center}
+.home-logo{font-family:'Bebas Neue',cursive;font-size:2.4rem;letter-spacing:.15em;line-height:1;
+  background:linear-gradient(135deg,var(--accent),var(--accent3));-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
+.home-quote{margin-top:6px;font-style:italic;color:var(--muted);font-size:.72rem;line-height:1.45;
+  display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.home-cal{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:8px}
+.home-cal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;flex-shrink:0}
+.home-days{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin-bottom:3px;flex-shrink:0}
+.home-grid{flex:1;min-height:0;display:grid;grid-template-columns:repeat(7,1fr);grid-template-rows:repeat(6,1fr);gap:3px}
+.home-cell{min-width:0;min-height:0;border-radius:7px;padding:3px 4px;display:flex;flex-direction:column;justify-content:space-between;cursor:pointer;border:1px solid var(--border);background:var(--bg)}
+.home-cell.has{background:rgba(127,255,107,.07)}
+.home-cell.today{border-color:rgba(0,229,255,.5)}
+.home-cell.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.home-cell .n{font-size:.66rem;font-weight:600;color:var(--muted)}
+.home-cell.today .n{color:var(--accent)}
+.home-cell .c{align-self:center;font-family:'Space Mono',monospace;font-size:.85rem;font-weight:700;color:var(--accent3)}
+.home-actions{flex-shrink:0;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.home-actions .btn{justify-content:center;padding:12px 8px;font-size:.85rem}
+.home-actions .wide{grid-column:1 / -1}
+</style>
+<script>
+document.body.classList.add('home-view');
+const _spH=showPage;
+showPage=function(p,b){_spH(p,b);document.body.classList.toggle('home-view',p==='home');};
+
+// Day details in a sheet
+function openDaySheet(k){
+  document.getElementById('day-sheet')?.remove();
+  const e=dayMap()[k]||{a:[],o:[]},nice=new Date(k+'T00:00').toLocaleDateString('en-AU',{weekday:'long',day:'numeric',month:'long'});
+  let body='';
+  e.a.forEach(w=>body+=`<div style="padding:8px 0;border-top:1px solid var(--border);font-size:.85rem">🏋️ <b>APEX session</b> · ${w.exercises.length} exercises${w.gymDuration?' · '+w.gymDuration:''}${w.gym?' · 📍 '+esc(w.gym):''}${w.sauna?' · 🧖 sauna':''}${w.notes?`<div style="color:var(--muted);font-size:.75rem;margin-top:3px">📝 ${esc(w.notes)}</div>`:''}</div>`);
+  e.o.forEach(o=>body+=`<div style="padding:8px 0;border-top:1px solid var(--border);font-size:.85rem;display:flex;justify-content:space-between;gap:8px"><div>${ICONS[o.type]||'💪'} <b>${esc(o.type)}</b>${o.mins?' · '+esc(o.mins)+' min':''}${o.where?' · 📍 '+esc(o.where):''}${o.notes?`<div style="color:var(--muted);font-size:.75rem;margin-top:3px">📝 ${esc(o.notes)}</div>`:''}</div><button class="del-btn" onclick="delOutside(${o.id});openDaySheet('${k}')">🗑</button></div>`);
+  if(!e.a.length&&!e.o.length)body='<div style="color:var(--muted);font-size:.85rem;padding:6px 0">Nothing logged.</div>';
+  const o=document.createElement('div');o.id='day-sheet';o.className='modal-overlay';o.onclick=ev=>{if(ev.target===o)o.remove()};
+  o.innerHTML=`<div class="modal" style="height:auto;max-height:80vh;padding:1rem 1.1rem 1.4rem;overflow-y:auto">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.4rem"><div style="font-family:'Bebas Neue',cursive;font-size:1.4rem;letter-spacing:.05em">${nice}</div><button class="modal-close" onclick="document.getElementById('day-sheet').remove()">✕</button></div>
+    ${body}
+    <button class="btn btn-secondary btn-full" style="margin-top:.7rem" onclick="document.getElementById('day-sheet').remove();openOutside('${k}')">＋ Add outside workout on this day</button></div>`;
+  document.body.appendChild(o);
+}
+selDay=function(k){calSel=k;renderHome();openDaySheet(k);};
+
+// One-screen home
+renderHome=function(){
+  const pg=document.getElementById('page-home'),map=dayMap(),today=dkey(new Date());
+  const first=new Date(calY,calM,1).getDay(),days=new Date(calY,calM+1,0).getDate();
+  const q=QUOTES[Math.floor((Date.now()-new Date(new Date().getFullYear(),0,0))/864e5)%QUOTES.length];
+  let cells='';for(let i=0;i<first;i++)cells+='<div></div>';
+  for(let d=1;d<=days;d++){const k=calY+'-'+pad(calM+1)+'-'+pad(d),e=map[k],n=e?e.a.length+e.o.length:0;
+    cells+=`<div class="home-cell${n?' has':''}${k===today?' today':''}${k===calSel?' sel':''}" onclick="selDay('${k}')"><span class="n">${d}</span>${n?`<span class="c">${n}</span>`:''}</div>`;}
+  const inProg=currentWorkout.length>0;
+  pg.innerHTML=`<div class="home-wrap">
+    <div class="home-top"><div class="home-logo">APEX</div><div class="home-quote">${q}</div></div>
+    <div class="home-cal">
+      <div class="home-cal-head"><button class="btn btn-secondary btn-sm" onclick="calNav(-1)">‹</button>
+        <div style="font-family:'Bebas Neue',cursive;font-size:1.2rem;letter-spacing:.06em">${new Date(calY,calM,1).toLocaleDateString('en-AU',{month:'long',year:'numeric'})}</div>
+        <button class="btn btn-secondary btn-sm" onclick="calNav(1)">›</button></div>
+      <div class="home-days">${'SMTWTFS'.split('').map(c=>`<div style="text-align:center;font-family:'Space Mono',monospace;font-size:.58rem;color:var(--muted)">${c}</div>`).join('')}</div>
+      <div class="home-grid">${cells}</div>
+    </div>
+    <div class="home-actions">
+      ${inProg?`<button class="btn btn-primary wide" onclick="showPage('workout')">▶ Resume current workout</button>`:''}
+      <button class="btn ${inProg?'btn-secondary':'btn-primary'}" onclick="startApex()">${inProg?'New APEX session':'▶ APEX session'}</button>
+      <button class="btn btn-secondary" onclick="openOutside()">＋ Outside workout</button>
+    </div></div>`;
+};
+// make sure the current view is right on load
+document.body.classList.toggle('home-view',!!document.getElementById('page-home')?.classList.contains('active'));
+</script>
+<script>
+// Move the action buttons to the top of Home (under the quote) so they can never sit under the bottom tab bar
+// or Safari's toolbar. The calendar fills whatever space is left.
+const _rhA=renderHome;
+renderHome=function(){_rhA();
+  const w=document.querySelector('#page-home .home-wrap'),a=w&&w.querySelector('.home-actions'),c=w&&w.querySelector('.home-cal');
+  if(a&&c&&a.nextElementSibling===c)return;
+  if(a&&c)w.insertBefore(a,c.previousElementSibling&&c.previousElementSibling.classList.contains('home-top')?c:c);
+  if(a&&c){w.insertBefore(a,c);}
+};
+renderHome();
+</script>
+<style>
+/* ===== Polish pass ===== */
+body{background:radial-gradient(ellipse at 50% -8%,rgba(0,229,255,.09),transparent 55%),var(--bg);background-attachment:fixed}
+.btn-primary{background:linear-gradient(135deg,var(--accent),#5df0c0);box-shadow:0 4px 14px rgba(0,229,255,.18)}
+.superset-block,.history-card,.stat-card,.timer-section,.stretch-card,.onerm-section,.export-section{border-radius:16px;box-shadow:0 2px 14px rgba(0,0,0,.28)}
+.tab-btn{position:relative}
+.tab-btn.active::before{content:'';position:absolute;top:0;left:32%;right:32%;height:2px;border-radius:0 0 3px 3px;background:var(--accent);box-shadow:0 0 10px var(--accent)}
+.nav-logo{font-size:1.7rem;filter:drop-shadow(0 0 10px rgba(0,229,255,.3))}
+.exercise-card+.exercise-card{border-top:1px solid var(--border)}
+.set-input{border-radius:8px}
+.set-done-btn.done{box-shadow:0 0 10px rgba(127,255,107,.35)}
+
+/* ===== Home: bold logo, quote card, tiles, bordered calendar ===== */
+.home-logo{font-size:3.1rem;letter-spacing:.2em;filter:drop-shadow(0 0 18px rgba(0,229,255,.35))}
+.home-quote{margin-top:8px;text-align:left;font-size:.74rem;line-height:1.5;padding:.6rem .85rem;border:1px solid var(--border);border-left:3px solid var(--accent);
+  border-radius:10px;background:linear-gradient(135deg,rgba(0,229,255,.05),rgba(127,255,107,.04))}
+.home-tiles{flex-shrink:0;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.home-tile{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:14px;border:1px solid var(--border);background:var(--surface);
+  color:var(--text);font-family:'DM Sans',sans-serif;font-weight:700;font-size:.85rem;text-align:left;line-height:1.2;cursor:pointer;touch-action:manipulation}
+.home-tile .ti{font-size:1.5rem;line-height:1}
+.home-tile.primary{background:linear-gradient(135deg,var(--accent),var(--accent3));color:#000;border:none;box-shadow:0 6px 20px rgba(0,229,255,.25)}
+.home-tile:active{transform:scale(.98)}
+.home-link{flex-shrink:0;text-align:center;font-size:.7rem;color:var(--muted);background:none;border:none;cursor:pointer;padding:0}
+.home-cal{border-radius:16px;box-shadow:0 2px 14px rgba(0,0,0,.28)}
+.home-cell{background:var(--surface)}
+.home-cell.has{background:rgba(127,255,107,.08);border-color:rgba(127,255,107,.25)}
+.home-cell .c{background:rgba(127,255,107,.16);border-radius:999px;padding:0 8px;font-size:.8rem}
+</style>
+<script>
+renderHome=function(){
+  const pg=document.getElementById('page-home'),map=dayMap(),today=dkey(new Date());
+  const first=new Date(calY,calM,1).getDay(),days=new Date(calY,calM+1,0).getDate();
+  const q=QUOTES[Math.floor((Date.now()-new Date(new Date().getFullYear(),0,0))/864e5)%QUOTES.length];
+  let cells='';for(let i=0;i<first;i++)cells+='<div></div>';
+  for(let d=1;d<=days;d++){const k=calY+'-'+pad(calM+1)+'-'+pad(d),e=map[k],n=e?e.a.length+e.o.length:0;
+    cells+=`<div class="home-cell${n?' has':''}${k===today?' today':''}${k===calSel?' sel':''}" onclick="selDay('${k}')"><span class="n">${d}</span>${n?`<span class="c">${n}</span>`:''}</div>`;}
+  const inProg=currentWorkout.length>0;
+  pg.innerHTML=`<div class="home-wrap">
+    <div class="home-top"><div class="home-logo">APEX</div><div class="home-quote">${q}</div></div>
+    <div class="home-tiles">
+      ${inProg?`<button class="home-tile primary" onclick="showPage('workout')"><span class="ti">▶</span><span>Resume<br>workout</span></button>`
+              :`<button class="home-tile primary" onclick="startApex()"><span class="ti">⚡</span><span>Start APEX<br>session</span></button>`}
+      <button class="home-tile" onclick="openOutside()"><span class="ti">＋</span><span>Outside<br>workout</span></button>
+    </div>
+    ${inProg?`<button class="home-link" onclick="startApex()">Start a new APEX session instead</button>`:''}
+    <div class="home-cal">
+      <div class="home-cal-head"><button class="btn btn-secondary btn-sm" onclick="calNav(-1)">‹</button>
+        <div style="font-family:'Bebas Neue',cursive;font-size:1.3rem;letter-spacing:.07em">${new Date(calY,calM,1).toLocaleDateString('en-AU',{month:'long',year:'numeric'})}</div>
+        <button class="btn btn-secondary btn-sm" onclick="calNav(1)">›</button></div>
+      <div class="home-days">${'SMTWTFS'.split('').map(c=>`<div style="text-align:center;font-family:'Space Mono',monospace;font-size:.58rem;color:var(--muted)">${c}</div>`).join('')}</div>
+      <div class="home-grid">${cells}</div>
+    </div></div>`;
+};
+renderHome();
+</script>
+<style>
+/* Home pinned between the top of the screen and the tab bar, so bottom buttons are always visible */
+#page-home.active{position:fixed;top:0;left:0;right:0;bottom:var(--tbh,62px);height:auto}
+.home-wrap{padding-bottom:12px}
+</style>
+<script>
+const tbar=document.querySelector('.tab-bar'),setTbh=()=>document.documentElement.style.setProperty('--tbh',tbar.offsetHeight+'px');
+setTbh();addEventListener('resize',setTbh);if(window.ResizeObserver)new ResizeObserver(setTbh).observe(tbar);
+// Buttons go below the calendar
+const _rhB=renderHome;
+renderHome=function(){_rhB();const w=document.querySelector('#page-home .home-wrap');if(!w)return;
+  const t=w.querySelector('.home-tiles'),l=w.querySelector('.home-link');if(t)w.appendChild(t);if(l)w.appendChild(l);};
+renderHome();
+</script>
 </body>
 </html>
