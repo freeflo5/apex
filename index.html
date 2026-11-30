@@ -456,12 +456,15 @@ nav{position:sticky;top:0;z-index:100;background:rgba(9,9,14,0.96);backdrop-filt
 /* EMPTY */
 .empty-state{text-align:center;padding:2.5rem 1rem;color:var(--muted);}
 .empty-state .big{font-family:'Bebas Neue',cursive;font-size:3rem;color:var(--border);display:block;margin-bottom:0.4rem;}
+.prime-link{display:inline-flex;align-items:center;color:rgba(255,255,255,.55);text-decoration:none;font:400 13px 'DM Sans',system-ui,sans-serif;letter-spacing:.02em;padding:6px 8px 6px 4px;border-radius:14px;white-space:nowrap;-webkit-tap-highlight-color:transparent}
+.prime-link:active{color:#fff}
 </style>
 </head>
 <body>
 
 <!-- ===== DAILY CHECK-IN OVERLAY ===== -->
 <div class="checkin-overlay" id="checkin-overlay">
+  <div style="position:absolute;top:max(env(safe-area-inset-top),10px);left:10px"><a class="prime-link" href="https://freeflo5.github.io/prime/" aria-label="Back to Prime">‹ Prime</a></div>
   <div class="checkin-logo">APEX</div>
   <div class="checkin-sub">// Your Personal Training OS</div>
 
@@ -526,7 +529,7 @@ nav{position:sticky;top:0;z-index:100;background:rgba(9,9,14,0.96);backdrop-filt
 
 <!-- NAV -->
 <nav>
-  <div class="nav-logo">APEX</div>
+  <div style="display:flex;align-items:center;gap:8px"><a class="prime-link" href="https://freeflo5.github.io/prime/" aria-label="Back to Prime">‹ Prime</a><div class="nav-logo">APEX</div></div>
   <div class="nav-right">
     <span class="badge" id="nav-energy-badge" style="display:none;border-color:var(--accent3);color:var(--accent3);">⚡ Standard</span>
   </div>
@@ -2680,7 +2683,7 @@ renderHome=function(){
     cells+=`<div class="home-cell${n?' has':''}${k===today?' today':''}${k===calSel?' sel':''}" onclick="selDay('${k}')"><span class="n">${d}</span>${n?`<span class="c">${n}</span>`:''}</div>`;}
   const inProg=currentWorkout.length>0;
   pg.innerHTML=`<div class="home-wrap">
-    <div class="home-top"><div class="home-logo">APEX</div><div class="home-quote">${q}</div></div>
+    <div class="home-top"><div style="text-align:left;margin-bottom:2px"><a class="prime-link" href="https://freeflo5.github.io/prime/" aria-label="Back to Prime">‹ Prime</a></div><div class="home-logo">APEX</div><div class="home-quote">${q}</div></div>
     <div class="home-cal">
       <div class="home-cal-head"><button class="btn btn-secondary btn-sm" onclick="calNav(-1)">‹</button>
         <div style="font-family:'Bebas Neue',cursive;font-size:1.2rem;letter-spacing:.06em">${new Date(calY,calM,1).toLocaleDateString('en-AU',{month:'long',year:'numeric'})}</div>
@@ -2747,7 +2750,7 @@ renderHome=function(){
     cells+=`<div class="home-cell${n?' has':''}${k===today?' today':''}${k===calSel?' sel':''}" onclick="selDay('${k}')"><span class="n">${d}</span>${n?`<span class="c">${n}</span>`:''}</div>`;}
   const inProg=currentWorkout.length>0;
   pg.innerHTML=`<div class="home-wrap">
-    <div class="home-top"><div class="home-logo">APEX</div><div class="home-quote">${q}</div></div>
+    <div class="home-top"><div style="text-align:left;margin-bottom:2px"><a class="prime-link" href="https://freeflo5.github.io/prime/" aria-label="Back to Prime">‹ Prime</a></div><div class="home-logo">APEX</div><div class="home-quote">${q}</div></div>
     <div class="home-tiles">
       ${inProg?`<button class="home-tile primary" onclick="showPage('workout')"><span class="ti">▶</span><span>Resume<br>workout</span></button>`
               :`<button class="home-tile primary" onclick="startApex()"><span class="ti">⚡</span><span>Start APEX<br>session</span></button>`}
